@@ -24,7 +24,7 @@ function lines(cart,items,d){
 function replay(log){
  let items=[],partners=[],hires=[],sales=[],expenses=[],moves=[];
  for(let [index,e] of log.entries()){
- let {k,d,id,q,p,name,note}=e;day(d);check(d<=today(),'لا يمكن تسجيل حركة مستقبلية سوى الحجز');let i=items.find(x=>x.id===id),a=partners.find(x=>x.id===id);
+ let {k,d,id,q,p,name,note}=e;for(let field of ['customer','phone','note','supplier'])if(e[field]!==undefined)nameOK(e[field],true);day(d);check(d<=today(),'لا يمكن تسجيل حركة مستقبلية سوى الحجز');let i=items.find(x=>x.id===id),a=partners.find(x=>x.id===id);
  if(k==='stock'||k==='asset'){
  nameOK(name);num(q,1,99999);num(p,0);num(e.price,0);num(id);
  if(!i){check(id===items.length+1&&!items.some(x=>x.k===k&&norm(x.name)===norm(name)),'صنف مكرر');items.push(i={id,k,name,value:0,q:0,lots:[]})}
@@ -33,7 +33,7 @@ function replay(log){
  }else if(k==='sale'){
  check(Array.isArray(e.cart)&&e.cart.length,'الفاتورة فارغة');let ls=lines(e.cart,items,d);
  ls.forEach(l=>{if(l.id){let it=items.find(x=>x.id===l.id);it.value-=l.cost;it.q-=l.q;it.last=d}});
- let total=sum(ls,l=>l.total);num(total,1,9e14);sales.push({d,no:sales.length+1,ls,total,profit:total-sum(ls,l=>l.cost)})
+ let total=sum(ls,l=>l.total);num(total,1,9e14);sales.push({note:e.note,d,no:sales.length+1,ls,total,profit:total-sum(ls,l=>l.cost)})
  }else if(k==='rent'){
  check(i?.k==='asset','اختر خدمة من المدخلات');day(e.start);day(e.end);check(e.end>=e.start,'تحقق من فترة الإيجار');num(p);num(q,1,99999);nameOK(note,true);
  check(available(i,e.start,e.end,hires)>=q,'العدد غير متاح ضمن هذه الفترة');
@@ -42,7 +42,7 @@ function replay(log){
  else if(k==='capital'||k==='draw'){
  num(id);num(p,k==='draw'?1:0);nameOK(note,true);
  if(!a){nameOK(name);check(k==='capital'&&id===partners.length+1&&!partners.some(x=>norm(x.name)===norm(name)),'تحقق من اسم الشريك');partners.push(a={id,name,capital:0,draw:0,d})}
- check(d>=a.d,'التاريخ يسبق فتح حساب الشريك');a[k]+=p;moves.push({...e,name:a.name})
+ check(d>=a.d,'التاريخ يسبق فتح حساب الشريك');if(k==='capital')a.capital+=p;else a.draw+=p;moves.push({...e,name:a.name})
  }else throw Error('نوع حركة غير معروف')
  }
  return {items,partners,hires,sales,expenses,moves}
@@ -99,10 +99,34 @@ function choose(id){
  let i=selected=state.items.find(x=>x.id===id);$('#options').hidden=true;$('#search').value=i.name;$('#stockInfo').textContent='#'+id+' · '+i.q+' قطعة · متوسط التكلفة '+mon(i.q?i.value/i.q:0);
  $('#price').value=i.price?(i.price/100).toFixed(2):'';if(page===2)$('#cost').value=(i.lots.at(-1).p/100).toFixed(2);if(page===1)availability()
 }
-function table(cols,rows){return rows.length?'<div class="scroll"><table><thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':empty('لا توجد سجلات بعد')}
-function historyList(a){return table(['رقم الفاتورة','التاريخ','عدد القطع','الإجمالي','الربح',''],a.map(x=>['#'+x.no,fmt(x.d),sum(x.ls,l=>l.q),money(x.total),money(x.profit),btn('التفاصيل','details('+x.no+')')]))}
-function details(n){let x=state.sales[n-1];modal('فاتورة #'+n+' • '+fmt(x.d),table(['البند','الكمية','السعر','التكلفة الكلية','الإجمالي'],x.ls.map(l=>[esc(l.name),l.q,money(l.p),money(l.cost),money(l.total)]))+'<p>الإجمالي '+money(x.total)+' · الربح '+money(x.profit)+'</p>')}
-function historySales(){modal('سجل المبيعات',historyList([...state.sales].reverse()))}
+function badge(t){
+ let cls=['مساهمة','متاح','جارٍ','بضاعة'].includes(t)?'green':['مصروف','نفد','منخفض','قادم'].includes(t)?'amber':'pink';
+ return '<span class="tag '+cls+'">'+esc(t)+'</span>'
+}
+function table(cols,rows,search='',extras=[]){
+ if(!rows.length)return '<div class="records noRows"><div class="scroll"><table><thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead></table>'+empty('لا توجد سجلات بعد')+'</div></div>';
+ const dateIndex=cols.indexOf('التاريخ'),typeIndex=cols.indexOf('النوع');
+ const choices=typeIndex<0?[]:[...new Set(rows.map(r=>r[typeIndex]))];
+ const filters=search?'<div class="tools"><div class="box">'+icon(8)+'<input type="search" aria-label="بحث" placeholder="'+search+'" oninput="filterRows(this)"></div>'+
+ (choices.length>1?'<select aria-label="نوع الحركة" onchange="filterRows(this)"><option value="">كل الأنواع</option>'+choices.map(t=>'<option>'+esc(t)+'</option>').join('')+'</select>':'')+
+ (dateIndex>=0?'<input type="date" title="تصفية حسب التاريخ" aria-label="تصفية حسب التاريخ" onchange="filterRows(this)">':'')+
+ btn('مسح الفلاتر','filterRows(this,0,true)',null,'clear')+'</div>':'';
+ return '<div class="records">'+filters+'<div class="scroll"><table><thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr data-key="'+esc(extras[i])+'" data-day="'+(dateIndex<0?'':r[dateIndex].split('/').reverse().join('-'))+'" data-type="'+esc(r[typeIndex])+'" '+(search&&i>=10?'hidden':'')+'>'+r.map((v,j)=>'<td data-label="'+esc(cols[j])+'">'+(['النوع','الحركة','الحالة'].includes(cols[j])?badge(v):v===0?0:v||'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
+ (search?'<div class="pager"><small>عرض 1 – '+Math.min(10,rows.length)+' من '+rows.length+'</small><div '+(rows.length<=10?'hidden':'')+'><button disabled onclick="filterRows(this,-1)">السابق</button><button onclick="filterRows(this,1)">التالي</button></div></div>':'')+'</div>'
+}
+function filterRows(el,delta=0,reset=false){
+ const root=el.closest('.records'),get=s=>root.querySelector(s);
+ if(reset)root.querySelectorAll('input,select').forEach(x=>x.value='');
+ let key=norm(digits(get('input[type=search]').value)),d=get('input[type=date]')?.value,k=get('select')?.value;
+ let rows=[...root.querySelectorAll('tbody tr')],matched=rows.filter(r=>(!k||r.dataset.type===k)&&(!d||r.dataset.day===d)&&norm(digits([...r.cells].map(c=>c.textContent).join(' ')+' '+r.dataset.key)).includes(key));
+ let n=matched.length,start=delta?Math.max(0,Math.min(Math.max(0,n-1),Number(root.dataset.offset||0)+delta*10)):0;
+ root.dataset.offset=start;rows.forEach(r=>r.hidden=true);matched.slice(start,start+10).forEach(r=>r.hidden=false);
+ get('.pager small').textContent=n?'عرض '+(start+1)+' – '+Math.min(n,start+10)+' من '+n:'لا توجد نتائج مطابقة';
+ get('.pager div').hidden=n<=10;get('.pager button').disabled=!start;get('.pager button:last-child').disabled=start+10>=n;get('.scroll').scrollTop=0
+}
+function historyList(a,filter=false){return table(['رقم الفاتورة','التاريخ','عدد القطع','الإجمالي','الربح',''],a.map(x=>['#'+x.no,fmt(x.d),sum(x.ls,l=>l.q),money(x.total),money(x.profit),btn('التفاصيل','details('+x.no+')')]),filter?'البحث برقم الفاتورة أو المنتج أو الملاحظة':'',a.map(x=>x.ls.map(l=>l.name).join(' ')+' '+(x.note||'')))}
+function details(n){let x=state.sales[n-1];modal('فاتورة #'+n+' • '+fmt(x.d),'<p>'+esc(x.note)+'</p>'+table(['البند','الكمية','السعر','التكلفة الكلية','الإجمالي'],x.ls.map(l=>[esc(l.name),l.q,money(l.p),money(l.cost),money(l.total)]))+'<p>الإجمالي '+money(x.total)+' · الربح '+money(x.profit)+'</p>')}
+function historySales(){modal('سجل المبيعات',historyList([...state.sales].reverse(),true))}
 function sales(){
  return '<div class="grid"><div class="stack"><section>'+heading(2,'إضافة منتج')+pick('stock','المنتج')+pair(price('price','سعر بيع القطعة'),qty())+btn('إضافة إلى الفاتورة','add(false)',7,'primary')+'</section><section class="bouquet"><div>'+heading(17,'باقة ورد')+price('rose','سعر الباقة الكامل')+btn('إضافة الباقة','add(true)',7,'outline')+'</div></section></div><section id="invoice"></section></div><section>'+heading(10,'آخر المبيعات')+historyList(state.sales.slice(-5).reverse())+'</section>'
 }
@@ -114,44 +138,59 @@ function add(rose){
 }
 function removeLine(n){cart.splice(n,1);invoice()}
 function invoice(){
+ let draft=$('#saleNote')?.value||'';
  let ls=lines(cart,state.items,today()),total=sum(ls,l=>l.total),gain=total-sum(ls,l=>l.cost);
- $('#invoice').innerHTML='<div class="row">'+heading(9,'الفاتورة الحالية')+'<em>'+sum(ls,l=>l.q)+' قطعة</em></div><div class="lines">'+(ls.length?ls.map((l,n)=>'<div class="row line"><div><b>'+esc(l.name)+'</b><small>'+l.q+' × '+money(l.p)+'</small></div>'+money(l.total)+btn('','removeLine('+n+')',16,'small')+'</div>').join(''):'<div class="blank"><div class="paper">'+icon(9)+'</div><b>الفاتورة فارغة</b><small>أضف منتجاً أو باقة ورد لبدء البيع</small></div>')+'</div><div class="totals"><div class="row">الربح المتوقع <strong class="'+(gain<0?'loss':'gain')+'">'+money(gain)+'</strong></div><div class="row total">الإجمالي '+money(total)+'</div></div><button class="primary" onclick="checkout()" '+(!cart.length?'disabled':'')+'>'+icon(12)+'إتمام البيع</button>'
+ $('#invoice').innerHTML='<div class="row">'+heading(9,'الفاتورة الحالية')+'<em>'+sum(ls,l=>l.q)+' قطعة</em></div><div class="lines">'+(ls.length?ls.map((l,n)=>'<div class="row line"><div><b>'+esc(l.name)+'</b><small>'+l.q+' × '+money(l.p)+'</small></div>'+money(l.total)+btn('','removeLine('+n+')',16,'small')+'</div>').join(''):'<div class="blank"><div class="paper">'+icon(9)+'</div><b>الفاتورة فارغة</b><small>أضف منتجاً أو باقة ورد لبدء البيع</small></div>')+'</div>'+inp('saleNote','ملاحظة الفاتورة (اختياري)','اسم العميل أو تفاصيل الطلب',draft)+'<div class="totals"><div class="row">الربح المتوقع <strong class="'+(gain<0?'loss':'gain')+'">'+money(gain)+'</strong></div><div class="row total">الإجمالي '+money(total)+'</div></div><button class="primary" onclick="checkout()" '+(!cart.length?'disabled':'')+'>'+icon(12)+'إتمام البيع</button>'
 }
-function checkout(){let e={k:'sale',d:val('date'),cart};let x=replay([...log,e]).sales.at(-1);ask('تأكيد البيع',table(['الصنف','الكمية','المجموع'],x.ls.map(l=>[esc(l.name),l.q,money(l.total)]))+'<p>'+fmt(x.d)+' · الإجمالي '+money(x.total)+' · '+(x.profit<0?'خسارة ':'ربح ')+money(Math.abs(x.profit))+'</p>',()=>save(e))}
+function checkout(){let e={k:'sale',d:val('date'),cart,note:val('saleNote')};let x=replay([...log,e]).sales.at(-1);ask('تأكيد البيع',table(['الصنف','الكمية','المجموع'],x.ls.map(l=>[esc(l.name),l.q,money(l.total)]))+'<p>'+fmt(x.d)+' · الإجمالي '+money(x.total)+' · '+(x.profit<0?'خسارة ':'ربح ')+money(Math.abs(x.profit))+'</p>',()=>save(e))}
 
 function inputs(){
  let asset=kind==='asset';
- return '<div class="grid"><section>'+heading(2,'إدخال بضاعة أو أصل')+pair(btn('بضاعة للبيع',"setKind('stock')",2,asset?'':'active'),btn('أصل للتأجير',"setKind('asset')",1,asset?'active':''))+pick(kind,'اسم '+(asset?'الخدمة':'المنتج')+' أو رقم صنف سابق')+pair(price('cost','تكلفة الوحدة'),qty())+price('price',asset?'أجرة مقترحة للوحدة (اختياري)':'سعر بيع مقترح (اختياري)')+date()+btn('حفظ المدخلات','receive()',12,'primary')+'</section><section>'+heading(2,'المخزون الحالي')+inp('filter','بحث في المخزون','الاسم أو الرقم')+'<div id="inventory"></div></section></div><section>'+heading(10,'سجل التوريد')+table(['التاريخ','الصنف','النوع','العدد','تكلفة الوحدة','الإجمالي'],log.filter(e=>['asset','stock'].includes(e.k)).reverse().map(e=>[fmt(e.d),esc(e.name),e.k==='asset'?'أصل':'بضاعة',e.q,money(e.p),money(e.q*e.p)]))+'</section>'
+ return '<div class="grid"><section>'+heading(2,'إدخال بضاعة أو أصل')+pair(btn('بضاعة للبيع',"setKind('stock')",2,asset?'':'active'),btn('أصل للتأجير',"setKind('asset')",1,asset?'active':''))+pick(kind,'اسم '+(asset?'الخدمة':'المنتج')+' أو رقم صنف سابق')+pair(price('cost','تكلفة الوحدة'),qty())+inp('supplier','المورّد (اختياري)')+price('price',asset?'أجرة مقترحة للوحدة (اختياري)':'سعر بيع مقترح (اختياري)')+date()+btn('حفظ المدخلات','receive()',12,'primary')+'</section><section>'+heading(2,'المخزون الحالي')+inp('filter','بحث في المخزون','الاسم أو الرقم')+'<div id="inventory"></div></section></div><section>'+heading(10,'سجل التوريد')+table(['التاريخ','الصنف','النوع','المورّد','العدد','تكلفة الوحدة','الإجمالي'],log.filter(e=>['asset','stock'].includes(e.k)).reverse().map(e=>[fmt(e.d),esc(e.name),e.k==='asset'?'أصل':'بضاعة',esc(e.supplier),e.q,money(e.p),money(e.q*e.p)]),'بحث بالصنف أو المورّد')+'</section>'
 }
 function inventory(){
- let s=norm(digits(val('filter')));$('#inventory').innerHTML=table(['الصنف','العدد','متوسط التكلفة',''],state.items.filter(i=>i.k===kind&&(norm(i.name).includes(s)||String(i.id).includes(s))).map(i=>[esc(i.name)+' #'+i.id,i.q,money(i.q?i.value/i.q:0),btn('توريد','choose('+i.id+')',7)]))
+ let s=norm(digits(val('filter')));$('#inventory').innerHTML=table(['الصنف','العدد','متوسط التكلفة',''],state.items.filter(i=>i.k===kind&&(norm(i.name).includes(s)||String(i.id).includes(s))).map(i=>[esc(i.name)+' #'+i.id,i.q+(i.k==='stock'&&i.q<=3?' '+badge(i.q?'منخفض':'نفد'):''),money(i.q?i.value/i.q:0),btn('توريد','choose('+i.id+')',7)]))
 }
 function setKind(k){kind=k;render()}
 function receive(){
- let name=val('search');nameOK(name);let i=state.items.find(x=>x.k===kind&&norm(x.name)===norm(name)),e={k:kind,d:val('date'),id:i?.id||state.items.length+1,name:i?.name||name,p:amount('cost',true),q:quantity(),price:amount('price',true)};
+ let name=val('search');nameOK(name);let i=state.items.find(x=>x.k===kind&&norm(x.name)===norm(name)),e={k:kind,d:val('date'),id:i?.id||state.items.length+1,name:i?.name||name,supplier:val('supplier'),p:amount('cost',true),q:quantity(),price:amount('price',true)};
  check(val('cost')!=='','أدخل تكلفة الوحدة ولو كانت صفراً');let item=replay([...log,e]).items[e.id-1];
  ask(i?'تحديث المخزون':'تسجيل صنف جديد',esc(e.name)+' #'+e.id+' · '+e.q+' × '+money(e.p)+'<p>إجمالي التوريد '+money(e.p*e.q)+'</p>الكمية بعد الإضافة '+item.q+' · متوسط التكلفة الجديد '+money(item.value/item.q),()=>save(e))
 }
-function services(){return '<div class="grid"><section>'+heading(1,'تأجير خدمة')+pick('asset','الخدمة أو الأصل')+pair(date('start','من تاريخ',today(),true),date('end','حتى تاريخ',today(),true))+'<small id="avail"></small>'+pair(price('price','أجرة الوحدة لكامل الفترة'),qty())+inp('note','العميل أو ملاحظة (اختياري)')+btn('تسجيل الإيجار','rent()',12,'primary')+'</section><section>'+heading(10,'سجل التأجير')+table(['الخدمة','الفترة','العدد','الأجرة الكلية'],[...state.hires].reverse().map(x=>[esc(x.name)+'<small>'+esc(x.note)+'</small>',fmt(x.d)+'<br>'+fmt(x.end),x.q,money(x.p*x.q)]))+'</section></div>'}
+function services(){
+ const now=today(),upcoming=state.hires.filter(x=>x.end>=now).sort((a,b)=>a.d.localeCompare(b.d));
+ return '<div class="grid"><section>'+heading(1,'تأجير خدمة')+pick('asset','الخدمة أو الأصل')+pair(date('start','من تاريخ',now,true),date('end','حتى تاريخ',now,true))+'<small id="avail"></small>'+pair(price('price','أجرة الوحدة لكامل الفترة'),qty())+pair(inp('customer','اسم العميل (اختياري)'),inp('phone','الهاتف (اختياري)'))+inp('note','ملاحظة (اختياري)','مكان الحفل أو وقت التسليم')+btn('تسجيل الإيجار','rent()',12,'primary')+'</section><section>'+heading(11,'الحجوزات الحالية والقادمة')+table(['الخدمة','العميل','الفترة','الحالة'],upcoming.map(x=>[esc(x.name),esc(x.customer),fmt(x.d)+'<br>'+fmt(x.end),x.d>now?'قادم':'جارٍ']))+'</section></div><section>'+heading(10,'سجل التأجير')+table(['الخدمة','العميل','من','حتى','العدد','الأجرة الكلية','ملاحظة'],[...state.hires].reverse().map(x=>[esc(x.name),esc(x.customer)+'<small dir="ltr">'+esc(x.phone)+'</small>',fmt(x.d),fmt(x.end),x.q,money(x.p*x.q),esc(x.note)]),'ابحث بالخدمة أو العميل أو الهاتف أو التاريخ')+'</section>'
+}
 function availability(){if(selected)$('#avail').textContent='المتاح خلال الفترة '+available(selected,val('start'),val('end'),state.hires)+' قطعة • يشمل يوم الإرجاع'}
 function rent(){
- let e={k:'rent',d:today(),start:val('start'),end:val('end'),id:selected?.id,q:quantity(),p:amount('price'),note:val('note')};replay([...log,e]);
+ let e={k:'rent',customer:val('customer'),phone:val('phone'),d:today(),start:val('start'),end:val('end'),id:selected?.id,q:quantity(),p:amount('price'),note:val('note')};replay([...log,e]);
  ask('تأكيد الإيجار',esc(selected.name)+' · '+fmt(e.start)+' – '+fmt(e.end)+'<p>إجمالي الأجرة '+money(e.q*e.p)+'</p>',()=>save(e))
 }
 function partnerSelect(newAccount){return field('الشريك','<select id="who"><option value="">'+(newAccount?'فتح حساب جديد':'اختر شريكاً')+'</option>'+state.partners.map(a=>'<option value="'+a.id+'">'+esc(a.name)+'</option>').join('')+'</select>')}
-function expenses(){return '<div class="grid"><section>'+heading(3,'مصاريف المحل')+inp('type','نوع المصروف','مثال، نقل أو كهرباء')+price('cost','التكلفة')+date()+btn('تسجيل المصروف','expense()',7,'primary')+'</section><section>'+heading(5,'مسحوبات الشركاء')+(state.partners.length?partnerSelect(false)+price('draw','مبلغ السحب')+inp('note','ملاحظة (اختياري)')+date('withdraw')+btn('تسجيل السحب',"move('draw')",7,'primary'):empty('افتح حساب الشريك أولاً لتسجيل مسحوباته')+btn('إضافة شريك','nav(5)',7,'outline'))+'</section></div><section>'+heading(10,'سجل المصاريف والمسحوبات')+table(['التاريخ','البند','النوع','المبلغ','ملاحظة'],log.filter(x=>['expense','draw'].includes(x.k)).reverse().map(e=>[fmt(e.d),esc(e.k==='draw'?state.partners[e.id-1].name:e.name),e.k==='draw'?'سحب':'مصروف',money(e.p),esc(e.note)]))+'</section>'}
-function expense(){let e={k:'expense',name:val('type'),p:amount('cost'),d:val('date')};nameOK(e.name);ask('تأكيد المصروف',esc(e.name)+' · '+money(e.p)+' · '+fmt(e.d),()=>save(e))}
-function partners(){return '<div class="grid"><section>'+heading(5,'مساهمة في رأس المال')+partnerSelect(true)+'<div id="new">'+inp('name','اسم الشريك')+'</div>'+price('capital','مبلغ المساهمة')+date()+btn('حفظ المساهمة',"move('capital')",12,'primary')+'</section><section>'+heading(5,'حسابات الشركاء')+table(['الشريك','المساهمات','المسحوبات','الرصيد'],state.partners.map(a=>[btn(esc(a.name),'statement('+a.id+')'),money(a.capital),money(a.draw),money(a.capital-a.draw)]))+'<small>اضغط على اسم الشريك لكشف الحساب. الرصيد يساوي المساهمات ناقص المسحوبات قبل توزيع الأرباح.</small></section></div>'}
-function statement(id){modal(state.partners[id-1].name,table(['التاريخ','الحركة','المبلغ','ملاحظة'],state.moves.filter(e=>e.id===id).reverse().map(e=>[fmt(e.d),e.k==='capital'?'مساهمة':'سحب',money(e.p),esc(e.note)])))}
-function move(k){let draw=k==='draw',id=+val('who'),a=state.partners[id-1];check(!draw||a,'اختر الشريك');let e={k,d:val(draw?'withdraw':'date'),id:id||state.partners.length+1,name:a?.name||val('name'),p:amount(k,!draw&&!a),note:draw?val('note'):''};check(val(k)!=='','أدخل المبلغ');let b=replay([...log,e]).partners[e.id-1];ask(draw?'تأكيد السحب':'تأكيد المساهمة',esc(b.name)+' · '+money(e.p)+' · '+fmt(e.d)+'<p>الرصيد بعد الحركة '+money(b.capital-b.draw)+'</p>',()=>save(e))}
-function stats(){return '<section>'+pair(date('from','من تاريخ',log.map(x=>x.start||x.d).sort()[0]||today(),true),date('to','حتى تاريخ',today(),true))+pair(btn('اليوم','period(0)'),btn('هذا الشهر','period(1)'))+'</section><div id="report"></div>'}
-function period(m){$('#from').value=m?today().slice(0,8)+'01':today();$('#to').value=today();report()}
-function report(){
- let f=val('from'),t=val('to'),out=$('#report');if(!f||!t||f>t){out.innerHTML=empty('تحقق من الفترة');return}
- let inside=e=>e.d>=f&&e.d<=t,s=state.sales.filter(inside),h=state.hires.filter(inside),ex=state.expenses.filter(inside),all=log.filter(inside),ls=s.flatMap(x=>x.ls),sales=sum(s,x=>x.total),cost=sum(ls,l=>l.cost),rent=sum(h,x=>x.p*x.q),spend=sum(ex,x=>x.p),net=sales-cost+rent-spend,rose=ls.filter(l=>!l.id),income=sales+rent;
- let cards=a=>'<div class="cards">'+a.map(([label,v,raw])=>'<article>'+label+'<strong>'+ (raw?v:money(v))+'</strong></article>').join('')+'</div>';
- function rank(title,arr,key,value){let totals=new Map();arr.forEach(x=>totals.set(key(x),(totals.get(key(x))||0)+value(x)));let list=[...totals].sort((a,b)=>b[1]-a[1]);return '<section>'+heading(4,title)+(list.map(([name,v])=>'<div class="row">'+esc(name)+money(v)+'</div><progress max="'+(list[0][1]||1)+'" value="'+v+'"></progress>').join('')||empty('لا توجد حركات خلال الفترة'))+'</section>'}
- out.innerHTML=cards([['صافي الربح',net],['إجمالي الإيرادات',income],['مبيعات المنتجات والباقات',sales],['تكلفة المبيعات',cost],['ربح المبيعات',sales-cost],['إيراد التأجير',rent],['المصاريف',spend],['هامش الربح',income?(100*net/income).toFixed(1)+'%':'—',1],['الفواتير',s.length,1],['متوسط الفاتورة',s.length?sales/s.length:0],['القطع المباعة دون الباقات',sum(ls,l=>l.q)-rose.length,1],['عدد الباقات',rose.length,1],['مبيعات الباقات',sum(rose,x=>x.total)],['ربح الباقات',sum(rose,x=>x.total-x.cost)],['عدد الحجوزات',h.length,1],['توريد البضاعة',sum(all.filter(x=>x.k==='stock'),x=>x.q*x.p)],['شراء الأصول',sum(all.filter(x=>x.k==='asset'),x=>x.q*x.p)],['مساهمات الشركاء',sum(all.filter(x=>x.k==='capital'),x=>x.p)],['المسحوبات',sum(all.filter(x=>x.k==='draw'),x=>x.p)]])+'<small>يعتمد إيراد التأجير على تاريخ بدء الخدمة. صافي الربح قبل إهلاك الأصول وتوزيع الأرباح، ولا تُخصم منه مسحوبات الشركاء.</small><div class="grid">'+rank('المبيعات حسب الصنف',ls,x=>x.name,x=>x.total)+rank('المصاريف حسب النوع',ex,x=>x.name,x=>x.p)+rank('إيرادات الخدمات',h,x=>x.name,x=>x.p*x.q)+rank('الإيرادات اليومية',[...s,...h],x=>fmt(x.d),x=>x.total??x.p*x.q)+'</div><h2>المخزون الآن</h2>'+cards([['قيمة البضاعة المتبقية',sum(state.items.filter(x=>x.k==='stock'),x=>x.value)],['تكلفة الأصول',sum(state.items.filter(x=>x.k==='asset'),x=>x.value)]])+'<section>'+heading(2,'أصناف قاربت على النفاد')+table(['الصنف','المتبقي'],state.items.filter(x=>x.k==='stock'&&x.q<=3).map(x=>[esc(x.name),x.q]))+'</section>'
+function expenses(){return '<div class="grid"><section>'+heading(3,'مصاريف المحل')+inp('type','نوع المصروف','مثال، نقل أو كهرباء')+price('cost','التكلفة')+inp('expenseNote','ملاحظة (اختياري)')+date()+btn('تسجيل المصروف','expense()',7,'primary')+'</section><section>'+heading(5,'مسحوبات الشركاء')+'<small class="hint">للتسجيل فقط، دون خصم من الرصيد أو رأس المال أو الأرباح.</small>'+(state.partners.length?partnerSelect(false)+price('draw','مبلغ السحب')+inp('note','ملاحظة (اختياري)')+date('withdraw')+btn('تسجيل السحب',"move('draw')",7,'primary'):empty('افتح حساب الشريك أولاً لتسجيل مسحوباته')+btn('إضافة شريك','nav(5)',7,'outline'))+'</section></div><section>'+heading(10,'سجل المصاريف والمسحوبات')+table(['التاريخ','البند','النوع','المبلغ','ملاحظة'],log.filter(x=>['expense','draw'].includes(x.k)).reverse().map(e=>[fmt(e.d),esc(e.k==='draw'?state.partners[e.id-1].name:e.name),e.k==='draw'?'سحب':'مصروف',money(e.p),esc(e.note)]),'اسم الشريك أو المصروف أو الملاحظة')+'</section>'}
+function expense(){let e={k:'expense',name:val('type'),note:val('expenseNote'),p:amount('cost'),d:val('date')};nameOK(e.name);ask('تأكيد المصروف',esc(e.name)+' · '+money(e.p)+' · '+fmt(e.d),()=>save(e))}
+function partners(){return '<div class="grid"><section>'+heading(5,'مساهمة في رأس المال')+partnerSelect(true)+'<div id="new">'+inp('name','اسم الشريك')+'</div>'+price('capital','مبلغ المساهمة')+inp('note','ملاحظة (اختياري)')+date()+btn('حفظ المساهمة',"move('capital')",12,'primary')+'</section><section>'+heading(5,'حسابات الشركاء')+table(['الشريك','رصيد المساهمات','المسحوبات'],state.partners.map(a=>[btn(esc(a.name),'statement('+a.id+')'),money(a.capital),money(a.draw)]))+'<small>اضغط على اسم الشريك لكشف الحساب. المسحوبات للتوثيق فقط، ولا تغيّر الرصيد أو رأس المال أو الأرباح.</small></section></div><section>'+heading(10,'سجل الشركاء')+table(['التاريخ','الشريك','النوع','المبلغ','ملاحظة'],[...state.moves].reverse().map(e=>[fmt(e.d),esc(e.name),e.k==='draw'?'سحب':'مساهمة',money(e.p),esc(e.note)]),'اسم الشريك أو الملاحظة')+'</section>'}
+function statement(id){modal(state.partners[id-1].name,table(['التاريخ','الحركة','المبلغ','ملاحظة'],state.moves.filter(e=>e.id===id).reverse().map(e=>[fmt(e.d),e.k==='capital'?'مساهمة':'سحب',money(e.p),esc(e.note)]),'بحث في كشف الحساب'))}
+function move(k){let draw=k==='draw',id=+val('who'),a=state.partners[id-1];check(!draw||a,'اختر الشريك');let e={k,d:val(draw?'withdraw':'date'),id:id||state.partners.length+1,name:a?.name||val('name'),p:amount(k,!draw&&!a),note:val('note')};check(val(k)!=='','أدخل المبلغ');let b=replay([...log,e]).partners[e.id-1];ask(draw?'تأكيد السحب':'تأكيد المساهمة',esc(b.name)+' · '+money(e.p)+' · '+fmt(e.d)+(draw?'<p>سيُسجّل السحب دون خصم.</p>':'')+'<p>رصيد المساهمات '+money(b.capital)+'</p>',()=>save(e))}
+function stats(){
+ return '<section class="periods"><div class="ranges">'+['اليوم','هذا الشهر','كل الفترة'].map((t,i)=>btn(t,'period('+i+')',null,i===1?'active':'')).join('')+'</div>'+pair(date('from','من تاريخ',today().slice(0,8)+'01',true),date('to','حتى تاريخ',today(),true))+'</section><div id="report"></div>'
+}
+function period(m){
+ let now=today();
+ $('#from').value=m===0?now:m===1?now.slice(0,8)+'01':[now,...log.map(x=>x.start||x.d)].sort()[0];
+ $('#to').value=now;report(m)
+}
+function summary(data,f,t){
+ let inside=x=>x.d>=f&&x.d<=t,s=data.sales.filter(inside),h=data.hires.filter(inside);
+ let sales=sum(s,x=>x.total),cost=sum(s,x=>x.total-x.profit),rent=sum(h,x=>x.q*x.p),expenses=sum(data.expenses.filter(inside),x=>x.p);
+ return {sales,cost,rent,expenses,net:sales+rent-cost-expenses,count:s.length,bookings:h.length,rose:sum(s,x=>sum(x.ls.filter(l=>!l.id),l=>l.total))}
+}
+function report(mode=1){
+ let f=val('from'),t=val('to'),out=$('#report');
+ document.querySelectorAll('.ranges button').forEach((b,i)=>b.classList.toggle('active',i===mode));
+ if(!f||!t||f>t){out.innerHTML=empty('تحقق من الفترة');return}
+ let x=summary(state,f,t),row=(t,n)=>'<div class="row">'+t+money(n)+'</div>';
+ out.innerHTML='<div class="cards">'+[['صافي الربح',x.net],['الإيرادات',x.sales+x.rent],['تكلفة المبيعات',x.cost],['مصاريف المحل',x.expenses]].map(([title,v])=>'<article>'+title+'<strong class="'+(v<0?'loss':'')+'">'+money(v)+'</strong></article>').join('')+'</div><section>'+heading(4,'مصادر الإيرادات')+row('المبيعات مع الباقات ('+x.count+' فاتورة)',x.sales)+row('تأجير الخدمات ('+x.bookings+' حجز)',x.rent)+'<small>صافي الربح = الإيرادات − تكلفة المبيعات − مصاريف المحل. يُحتسب الإيجار بتاريخ بدء الخدمة.</small></section><section><details><summary>تفاصيل إضافية</summary>'+row('مبيعات الباقات ضمن الفواتير',x.rose)+row('قيمة المخزون الحالي',sum(state.items.filter(i=>i.k==='stock'),i=>i.value))+row('تكلفة الأصول الحالية',sum(state.items.filter(i=>i.k==='asset'),i=>i.value))+'<small>المسحوبات مسجّلة في كشف الشريك فقط. صافي الربح قبل إهلاك الأصول.</small></details></section>'
 }
 function settings(){return '<div class="grid"><section>'+heading(13,'تصدير كافة البيانات')+'<p>البيانات محفوظة على هذا الجهاز فقط. احتفظ بنسخة دورية قبل مسح بيانات المتصفح أو تغيير الجهاز.</p>'+btn('تصدير CSV','download()',13,'primary')+'</section><section>'+heading(18,'استيراد البيانات')+'<p>اختر نسخة CSV أصلية من ورد. سنفحص السجلات قبل طلب تأكيد الاستبدال.</p><input hidden id="file" type="file" accept=".csv,text/csv" onchange="restore(this)">'+btn('اختيار ملف CSV',"document.getElementById('file').click()",18,'outline')+'</section></div>'}
 function download(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF',csv(log)],{type:'text/csv;charset=utf-8'}));a.download='Ward-'+today()+'-'+Date.now()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
@@ -160,9 +199,9 @@ function render(){
  selected=null;$('nav').innerHTML=tabs.map((t,n)=>btn(t,'nav('+n+')',n,page===n?'current':'')).join('');
  $('main').innerHTML='<div class="title"><h1>'+tabs[page]+'</h1>'+(page===0?'<div class="actions">'+date('date','')+btn('سجل المبيعات','historySales()',10)+'</div>':'')+'</div>'+[sales,services,inputs,expenses,stats,partners,settings][page]();
  if(!page)invoice();
- if(page===1){$('#start').onchange=()=>{if(val('end')<val('start'))$('#end').value=val('start');availability()};$('#end').onchange=availability}
+ if(page===1){$('#phone').type='tel';$('#start').onchange=()=>{if(val('end')<val('start'))$('#end').value=val('start');availability()};$('#end').onchange=availability}
  if(page===2){$('#filter').oninput=inventory;inventory()}
- if(page===4){$('#from').onchange=$('#to').onchange=report;report()}
+ if(page===4){$('#from').onchange=$('#to').onchange=()=>report(-1);report()}
  if(page===5)$('#who').onchange=()=>$('#new').hidden=!!val('who')
 }
 document.addEventListener('click',e=>{if(!e.target.closest('.picker')&&$('#options'))$('#options').hidden=true});
